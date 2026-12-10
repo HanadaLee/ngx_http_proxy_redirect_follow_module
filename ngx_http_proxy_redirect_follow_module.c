@@ -32,7 +32,11 @@ typedef struct {
     ngx_array_t  *statuses;
     ngx_array_t  *location;
     ngx_array_t  *host;
+#if (NGX_HTTP_SSL)
+    ngx_array_t  *ssl_name;
+#endif
     ngx_array_t  *max_redirects;
+    unsigned      may_follow:1;
 } ngx_http_proxy_redirect_follow_loc_conf_t;
 
 
@@ -40,12 +44,16 @@ typedef struct {
     ngx_uint_t                 hops;
     ngx_str_t                  redirects;
     ngx_str_t                  location;
+    ngx_str_t                  ssl_server_name;
     ngx_str_t                  uri;
     ngx_str_t                  host;
     ngx_str_t                  method;
     ngx_uint_t                 cross_origin;
     ngx_uint_t                 discard_body;
     ngx_int_t                (*create_request)(ngx_http_request_t *r);
+#if (NGX_HTTP_SSL)
+    ngx_http_upstream_conf_t  *base_conf;
+#endif
 } ngx_http_proxy_redirect_follow_ctx_t;
 
 
@@ -112,6 +120,14 @@ static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, host),
       NULL },
 
+#if (NGX_HTTP_SSL)
+    { ngx_string("proxy_redirect_follow_ssl_name"),
+      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
+      ngx_http_proxy_redirect_follow_set,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, ssl_name),
+      NULL },
+#endif
 
     { ngx_string("proxy_redirect_follow_max_redirects"),
       NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
@@ -170,6 +186,11 @@ static ngx_http_variable_t  ngx_http_proxy_redirect_follow_variables[] = {
     { ngx_string("proxy_redirect_follow_host"), NULL,
       ngx_http_proxy_redirect_follow_variable,
       offsetof(ngx_http_proxy_redirect_follow_ctx_t, host),
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("proxy_redirect_follow_ssl_server_name"), NULL,
+      ngx_http_proxy_redirect_follow_variable,
+      offsetof(ngx_http_proxy_redirect_follow_ctx_t, ssl_server_name),
       NGX_HTTP_VAR_NOCACHEABLE, 0 },
 
       ngx_http_null_variable
@@ -243,6 +264,33 @@ ngx_http_proxy_redirect_follow_variable(ngx_http_request_t *r,
         return NGX_OK;
     }
 
+#if (NGX_HTTP_SSL)
+    if (value == &ctx->ssl_server_name) {
+        ngx_http_upstream_conf_t  *ucf;
+
+        if (r->upstream == NULL) {
+            v->not_found = 1;
+            return NGX_OK;
+        }
+
+        ucf = r->upstream->conf;
+#if (NGX_EXT && NGX_EXPR)
+        if (ucf->ssl_server_name_conf != NULL
+            && ucf->ssl_server_name_conf != NGX_CONF_UNSET_PTR)
+        {
+            if (!ngx_http_get_expr_flag_value(r, ucf->ssl_server_name_conf)) {
+                v->not_found = 1;
+                return NGX_OK;
+            }
+
+        } else
+#endif
+        if (!ucf->ssl_server_name) {
+            v->not_found = 1;
+            return NGX_OK;
+        }
+    }
+#endif
 
     v->data = value->data;
     v->len = value->len;
@@ -771,6 +819,136 @@ ngx_http_proxy_redirect_follow_same_origin(ngx_str_t *a, ngx_str_t *b,
 }
 
 
+#if (NGX_HTTP_SSL)
+
+static ngx_int_t
+ngx_http_proxy_redirect_follow_ssl_conf(ngx_http_request_t *r,
+    ngx_http_proxy_redirect_follow_loc_conf_t *conf,
+    ngx_http_upstream_conf_t **upstream, ngx_str_t host,
+    ngx_str_t *server_name)
+{
+    ngx_int_t                  rc;
+    in_port_t                  port;
+    ngx_str_t                  name;
+    ngx_http_complex_value_t  *cv;
+    ngx_http_upstream_conf_t  *ucf;
+#if (NGX_HAVE_INET6)
+    u_char                    *p, addr6[16];
+#endif
+
+    name = host;
+
+    cv = ngx_http_proxy_redirect_follow_value(r, conf->ssl_name);
+    if (cv && ngx_http_complex_value(r, cv, &name) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+#if (NGX_HAVE_INET6)
+    /* The upstream TLS verifier expects bracketed IPv6 literals. */
+    if (name.len && name.data[0] != '['
+        && ngx_inet6_addr(name.data, name.len, addr6) == NGX_OK)
+    {
+        p = ngx_pnalloc(r->pool, name.len + 2);
+        if (p == NULL) {
+            return NGX_ERROR;
+        }
+
+        (void) ngx_sprintf(p, "[%V]", &name);
+        name.data = p;
+        name.len += 2;
+    }
+#endif
+
+    if (name.len) {
+        rc = ngx_http_validate_host(&name, &port, r->pool, 0);
+        if (rc != NGX_OK) {
+            return rc == NGX_ERROR ? NGX_ERROR : NGX_HTTP_BAD_GATEWAY;
+        }
+    }
+
+    ucf = ngx_palloc(r->pool, sizeof(ngx_http_upstream_conf_t));
+    cv = ngx_pcalloc(r->pool, sizeof(ngx_http_complex_value_t));
+    if (ucf == NULL || cv == NULL) {
+        return NGX_ERROR;
+    }
+
+    *ucf = **upstream;
+    cv->value = name;
+    ucf->ssl_name = cv;
+#if (NGX_EXT && NGX_EXPR)
+    ucf->ssl_name_conf = NULL;
+#endif
+
+    if (!name.len || name.data[0] == '['
+        || ngx_inet_addr(name.data, name.len) != INADDR_NONE
+        || ngx_http_proxy_redirect_follow_str_case_eq(&name, "255.255.255.255"))
+    {
+        ucf->ssl_server_name = 0;
+#if (NGX_EXT && NGX_EXPR)
+        ucf->ssl_server_name_conf = NULL;
+#endif
+
+    } else {
+        *server_name = name;
+    }
+
+    *upstream = ucf;
+
+    return NGX_OK;
+}
+
+
+static ngx_int_t
+ngx_http_proxy_redirect_follow_ssl_peer(ngx_http_request_t *r, ngx_str_t *name,
+    ngx_http_upstream_resolved_t **resolved)
+{
+    const char                    *sni;
+    ngx_peer_connection_t         *pc;
+    ngx_http_upstream_resolved_t  *ur;
+
+    pc = &r->upstream->peer;
+    if (pc->connection == NULL || pc->connection->ssl == NULL
+        || pc->sockaddr == NULL)
+    {
+        return NGX_ERROR;
+    }
+
+    sni = SSL_get_servername(pc->connection->ssl->connection,
+                             TLSEXT_NAMETYPE_host_name);
+
+    if (sni && ngx_strlen(sni) == name->len
+        && ngx_strncasecmp((u_char *) sni, name->data, name->len) == 0)
+    {
+        return NGX_OK;
+    }
+
+    /* The balancer may release the selected address when this hop finishes. */
+    ur = ngx_pcalloc(r->pool, sizeof(ngx_http_upstream_resolved_t));
+    if (ur == NULL) {
+        return NGX_ERROR;
+    }
+
+    ur->sockaddr = ngx_palloc(r->pool, pc->socklen + NGX_SOCKADDR_STRLEN);
+    if (ur->sockaddr == NULL) {
+        return NGX_ERROR;
+    }
+
+    ngx_memcpy(ur->sockaddr, pc->sockaddr, pc->socklen);
+    ur->socklen = pc->socklen;
+    ur->host = *name;
+    ur->port = ngx_inet_get_port(ur->sockaddr);
+    ur->naddrs = 1;
+    ur->name.data = (u_char *) ur->sockaddr + ur->socklen;
+    ur->name.len = ngx_sock_ntop(ur->sockaddr, ur->socklen, ur->name.data,
+                                 NGX_SOCKADDR_STRLEN, 1);
+    *resolved = ur;
+
+    return NGX_OK;
+}
+
+#endif
+
+
 static ngx_int_t
 ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
 {
@@ -789,6 +967,10 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
     ngx_http_upstream_resolved_t               *ur;
     ngx_http_upstream_conf_t                   *upstream;
     ngx_http_upstream_srv_conf_t               *group;
+#if (NGX_HTTP_SSL)
+    ngx_str_t                                   server_name;
+    ngx_http_upstream_resolved_t               *peer;
+#endif
 
     u = r->upstream;
     status = u->headers_in.status_n;
@@ -840,9 +1022,11 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
         return rc;
     }
 
-    if (u->ssl || target.ssl) {
+#if !(NGX_HTTP_SSL)
+    if (target.ssl) {
         return NGX_DECLINED;
     }
+#endif
 
     plcf = ngx_http_get_module_loc_conf(r, ngx_http_proxy_module);
     method = u->method;
@@ -961,6 +1145,31 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
 
     upstream = u->conf;
 
+#if (NGX_HTTP_SSL)
+    if (ctx->base_conf == NULL) {
+        ctx->base_conf = u->conf;
+    }
+
+    upstream = ctx->base_conf;
+    peer = NULL;
+    ngx_str_null(&server_name);
+
+    if (ssl) {
+        rc = ngx_http_proxy_redirect_follow_ssl_conf(r, conf, &upstream, host,
+                                                     &server_name);
+        if (rc != NGX_OK) {
+            return rc;
+        }
+
+        if (group && server_name.len) {
+            rc = ngx_http_proxy_redirect_follow_ssl_peer(r, &server_name,
+                                                         &peer);
+            if (rc != NGX_OK) {
+                return rc;
+            }
+        }
+    }
+#endif
 
     if (group && upstream->upstream != group) {
         ngx_http_upstream_conf_t  *ucf;
@@ -1010,10 +1219,30 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
     ctx->method = method;
     ctx->discard_body = discard;
     ctx->host = host;
+#if (NGX_HTTP_SSL)
+    ctx->ssl_server_name = server_name;
+#endif
     ctx->location = location;
     ctx->redirects.len = 0;
     ctx->hops++;
 
+#if (NGX_HTTP_SSL)
+    if (peer) {
+#if (NGX_EXT && NGX_EXPR)
+        if (upstream->ssl_server_name_conf != NULL
+            && upstream->ssl_server_name_conf != NGX_CONF_UNSET_PTR)
+        {
+            upstream->ssl_server_name = ngx_http_get_expr_flag_value(r,
+                                              upstream->ssl_server_name_conf);
+            upstream->ssl_server_name_conf = NULL;
+        }
+#endif
+
+        if (upstream->ssl_server_name) {
+            u->resolved = peer;
+        }
+    }
+#endif
 
     if (discard) {
         r->request_body_no_buffering = 0;
@@ -1155,9 +1384,12 @@ ngx_http_proxy_redirect_follow_set(ngx_conf_t *cf, ngx_command_t *cmd,
     }
 
     if (slot == &flcf->enabled || slot == &flcf->preserve_method) {
-        if ((text.len != 2 || ngx_strncmp(text.data, "on", 2))
-            && (text.len != 3 || ngx_strncmp(text.data, "off", 3)))
-        {
+        if (text.len == 2 && ngx_strncmp(text.data, "on", 2) == 0) {
+            if (slot == &flcf->enabled) {
+                flcf->may_follow = 1;
+            }
+
+        } else if (text.len != 3 || ngx_strncmp(text.data, "off", 3)) {
             return "must be on or off";
         }
 
@@ -1248,6 +1480,14 @@ ngx_http_proxy_redirect_follow_merge_loc_conf(ngx_conf_t *cf, void *parent,
         return NGX_CONF_ERROR;
     }
 
+#if (NGX_HTTP_SSL)
+    if (ngx_http_proxy_redirect_follow_merge_values(cf, &conf->ssl_name,
+                                                    prev->ssl_name)
+        != NGX_OK)
+    {
+        return NGX_CONF_ERROR;
+    }
+#endif
 
     if (ngx_http_proxy_redirect_follow_merge_values(cf, &conf->max_redirects,
                                                     prev->max_redirects)
@@ -1255,6 +1495,19 @@ ngx_http_proxy_redirect_follow_merge_loc_conf(ngx_conf_t *cf, void *parent,
     {
         return NGX_CONF_ERROR;
     }
+
+    conf->may_follow |= prev->may_follow;
+
+#if (NGX_HTTP_SSL)
+    if (conf->may_follow) {
+        ngx_http_proxy_loc_conf_t  *plcf;
+
+        plcf = ngx_http_conf_get_module_loc_conf(cf, ngx_http_proxy_module);
+        if (ngx_http_proxy_set_ssl(cf, plcf) != NGX_OK) {
+            return NGX_CONF_ERROR;
+        }
+    }
+#endif
 
     return NGX_CONF_OK;
 }

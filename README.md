@@ -21,7 +21,7 @@ If the origin redirects `/downloads/latest` to `/downloads/release.tar.gz`, ngin
 **Default:** `proxy_redirect_follow off;`\
 **Context:** `http`, `server`, `location`, `when`
 
-Enables following redirects. Relative references use the preceding upstream route and request URI. HTTP URLs use the specified destination and the location’s resolver. A network-path reference inherits the scheme. HTTPS upstream requests, Unix socket URLs and unsupported schemes are not followed.
+Enables following redirects. Relative references use the preceding upstream route and request URI. HTTP and HTTPS URLs use the specified destination and the location’s resolver. A network-path reference inherits the scheme. Unix socket URLs and unsupported schemes are not followed.
 
 ### proxy_redirect_follow_preserve_method
 
@@ -63,6 +63,14 @@ Sets the target instead of the upstream Location header. The value can contain v
 
 Sets the outgoing Host header. The value can contain variables. After a change of host, a relative reference keeps the current hop’s Host. An explicit port in the target authority is preserved.
 
+### proxy_redirect_follow_ssl_name
+
+**Syntax:** `proxy_redirect_follow_ssl_name name;`\
+**Default:** the host name of the followed request, without the port\
+**Context:** `http`, `server`, `location`, `when`
+
+Sets the name used for certificate verification and, when `proxy_ssl_server_name` is on, SNI on followed HTTPS requests. The value can contain variables. An IP literal is used for verification without sending SNI.
+
 ### proxy_redirect_follow_max_redirects
 
 **Syntax:** `proxy_redirect_follow_max_redirects number;`\
@@ -76,12 +84,13 @@ Sets the maximum number of followed redirects per upstream request. The value ca
 - `$proxy_redirect_follow_redirects` — number of redirects followed by this upstream request. Starts at zero; each slice subrequest has its own count.
 - `$proxy_redirect_follow_location` — last accepted Location value after applying `proxy_redirect_follow_location`. A relative reference stays relative.
 - `$proxy_redirect_follow_host` — Host selected for the followed request, including an explicit port.
+- `$proxy_redirect_follow_ssl_server_name` — DNS name selected for SNI on the followed HTTPS request. Empty for HTTP, IP literals, or when SNI is disabled.
 
 The target variables are empty before the first redirect. They are available when the next upstream request headers are built. Use `volatile` for a map that reads them on multiple hops.
 
 ## Proxy behavior
 
-A followed request can replay a buffered body or rebuild one configured with `proxy_set_body`. An unbuffered client body does not prevent following if the next request discards it; a redirect that would require replaying it is passed through. Upgraded connections and HTTP/2 upstream requests are not followed. Cross-origin redirects remove Authorization, Proxy-Authorization and Cookie from the rebuilt request. Configure header controls for any deployment-specific headers. Only enable following for upstreams trusted to choose destinations reachable by the proxy.
+The initial request uses the location’s `proxy_ssl_name`. Other `proxy_ssl_*` settings and proxy timeouts also apply to followed requests. Relative redirects keep the named upstream unless the next request sends a different SNI. In that case, the next hop connects directly to the address and port of the peer that returned the redirect. A followed request can replay a buffered body or rebuild one configured with `proxy_set_body`. An unbuffered client body does not prevent following if the next request discards it; a redirect that would require replaying it is passed through. Upgraded connections and HTTP/2 upstream requests are not followed. Cross-origin redirects remove Authorization, Proxy-Authorization and Cookie from the rebuilt request. Configure header controls for any deployment-specific headers. Only enable following for upstreams trusted to choose destinations reachable by the proxy.
 
 Requests using the upstream cache pass through unchanged.
 
