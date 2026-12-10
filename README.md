@@ -1,6 +1,6 @@
 # ngx_http_proxy_redirect_follow_module
 
-Follows live HTTP upstream redirects inside a `proxy_pass` request. The client URI remains unchanged. Requires the HTTP proxy filter framework. A dynamic connection pool is optional.
+Follows live HTTP upstream redirects inside a `proxy_pass` request. The client URI and cache key remain unchanged. Requires the HTTP proxy filter framework. A dynamic connection pool is optional.
 
 ## Example
 
@@ -92,7 +92,7 @@ The target variables are empty before the first redirect. They are available whe
 
 The initial request uses the location’s `proxy_ssl_name`. Other `proxy_ssl_*` settings and proxy timeouts also apply to followed requests. Relative redirects keep the named upstream unless the next request sends a different SNI. In that case, the next hop connects directly to the address and port of the peer that returned the redirect. A followed request can replay a buffered body or rebuild one configured with `proxy_set_body`. An unbuffered client body does not prevent following if the next request discards it; a redirect that would require replaying it is passed through. Upgraded connections and HTTP/2 upstream requests are not followed. Cross-origin redirects remove Authorization, Proxy-Authorization and Cookie from the rebuilt request. Configure header controls for any deployment-specific headers. Only enable following for upstreams trusted to choose destinations reachable by the proxy.
 
-Requests using the upstream cache pass through unchanged.
+A cache miss follows the redirect using the original cache key and lock. For slice caching, include `$slice_range` in the cache key, send it as the upstream Range, and configure caching of 206. The slice filter handles range and representation consistency for both cached and newly fetched slices.
 
 ## Build and test
 
