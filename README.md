@@ -23,6 +23,22 @@ If the origin redirects `/downloads/latest` to `/downloads/release.tar.gz`, ngin
 
 Enables following redirects. Relative references use the preceding upstream route and request URI. HTTP URLs use the specified destination and the location’s resolver. A network-path reference inherits the scheme. HTTPS upstream requests, Unix socket URLs and unsupported schemes are not followed.
 
+### proxy_redirect_follow_preserve_method
+
+**Syntax:** `proxy_redirect_follow_preserve_method on | off;`\
+**Default:** `proxy_redirect_follow_preserve_method off;`\
+**Context:** `http`, `server`, `location`, `when`
+
+Preserves the upstream request method when following a redirect. By default, 301 and 302 change POST to GET; 303 changes any method other than GET or HEAD to GET. Changing the method to GET discards the request body.
+
+### proxy_redirect_follow_bypass
+
+**Syntax:** `proxy_redirect_follow_bypass string ...;`\
+**Default:** —\
+**Context:** `http`, `server`, `location`
+
+Disables following the current redirect if any parameter is nonempty and is not `0`. Parameters can contain variables.
+
 ### proxy_redirect_follow_statuses
 
 **Syntax:** `proxy_redirect_follow_statuses code ...;`\
@@ -65,7 +81,7 @@ The target variables are empty before the first redirect. They are available whe
 
 ## Proxy behavior
 
-301 and 302 change POST to GET; 303 changes methods other than GET and HEAD to GET. A followed request can replay a buffered body or rebuild one configured with `proxy_set_body`. An unbuffered client body does not prevent following if the next request discards it; a redirect that would require replaying it is passed through. Upgraded connections and HTTP/2 upstream requests are not followed. Cross-origin redirects remove Authorization, Proxy-Authorization and Cookie from the rebuilt request. Configure header controls for any deployment-specific headers. Only enable following for upstreams trusted to choose destinations reachable by the proxy.
+A followed request can replay a buffered body or rebuild one configured with `proxy_set_body`. An unbuffered client body does not prevent following if the next request discards it; a redirect that would require replaying it is passed through. Upgraded connections and HTTP/2 upstream requests are not followed. Cross-origin redirects remove Authorization, Proxy-Authorization and Cookie from the rebuilt request. Configure header controls for any deployment-specific headers. Only enable following for upstreams trusted to choose destinations reachable by the proxy.
 
 Requests using the upstream cache pass through unchanged.
 

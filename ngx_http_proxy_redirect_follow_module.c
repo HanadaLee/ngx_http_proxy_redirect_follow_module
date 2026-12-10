@@ -27,6 +27,8 @@
 
 typedef struct {
     ngx_array_t  *enabled;
+    ngx_array_t  *preserve_method;
+    ngx_array_t  *bypass;
     ngx_array_t  *statuses;
     ngx_array_t  *location;
     ngx_array_t  *host;
@@ -73,6 +75,20 @@ static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, enabled),
+      NULL },
+
+    { ngx_string("proxy_redirect_follow_preserve_method"),
+      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
+      ngx_http_proxy_redirect_follow_set,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, preserve_method),
+      NULL },
+
+    { ngx_string("proxy_redirect_follow_bypass"),
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_1MORE,
+      ngx_http_set_predicate_slot,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, bypass),
       NULL },
 
     { ngx_string("proxy_redirect_follow_statuses"),
@@ -786,6 +802,11 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
         return NGX_DECLINED;
     }
 
+    rc = ngx_http_test_predicates(r, conf->bypass);
+    if (rc != NGX_OK) {
+        return rc;
+    }
+
     mask = ngx_http_proxy_redirect_follow_value(r, conf->statuses);
     if (mask) {
         if (!(mask[(status - 300) / 8] & (1 << ((status - 300) % 8)))) {
@@ -828,23 +849,26 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
     ctx = ngx_http_get_module_ctx(r, ngx_http_proxy_redirect_follow_module);
 
     discard = ctx && ctx->discard_body;
+    cv = ngx_http_proxy_redirect_follow_value(r, conf->preserve_method);
 
-    switch (status) {
+    if (cv == NULL || cv->value.len != 2) {
+        switch (status) {
 
-    case NGX_HTTP_MOVED_PERMANENTLY:
-    case NGX_HTTP_MOVED_TEMPORARILY:
-        if (ngx_http_proxy_redirect_follow_str_case_eq(&method, "POST")) {
-            discard = 1;
+        case NGX_HTTP_MOVED_PERMANENTLY:
+        case NGX_HTTP_MOVED_TEMPORARILY:
+            if (ngx_http_proxy_redirect_follow_str_case_eq(&method, "POST")) {
+                discard = 1;
+            }
+            break;
+
+        case NGX_HTTP_SEE_OTHER:
+            if (!ngx_http_proxy_redirect_follow_str_case_eq(&method, "HEAD")
+                && !ngx_http_proxy_redirect_follow_str_case_eq(&method, "GET"))
+            {
+                discard = 1;
+            }
+            break;
         }
-        break;
-
-    case NGX_HTTP_SEE_OTHER:
-        if (!ngx_http_proxy_redirect_follow_str_case_eq(&method, "HEAD")
-            && !ngx_http_proxy_redirect_follow_str_case_eq(&method, "GET"))
-        {
-            discard = 1;
-        }
-        break;
     }
 
     if (discard) {
@@ -1130,7 +1154,7 @@ ngx_http_proxy_redirect_follow_set(ngx_conf_t *cf, ngx_command_t *cmd,
         return NGX_CONF_ERROR;
     }
 
-    if (slot == &flcf->enabled) {
+    if (slot == &flcf->enabled || slot == &flcf->preserve_method) {
         if ((text.len != 2 || ngx_strncmp(text.data, "on", 2))
             && (text.len != 3 || ngx_strncmp(text.data, "off", 3)))
         {
@@ -1157,6 +1181,8 @@ ngx_http_proxy_redirect_follow_create_loc_conf(ngx_conf_t *cf)
     if (conf == NULL) {
         return NULL;
     }
+
+    conf->bypass = NGX_CONF_UNSET_PTR;
 
     return conf;
 }
@@ -1187,6 +1213,15 @@ ngx_http_proxy_redirect_follow_merge_loc_conf(ngx_conf_t *cf, void *parent,
 
     if (ngx_http_proxy_redirect_follow_merge_values(cf, &conf->enabled,
                                                     prev->enabled)
+        != NGX_OK)
+    {
+        return NGX_CONF_ERROR;
+    }
+
+    ngx_conf_merge_ptr_value(conf->bypass, prev->bypass, NULL);
+
+    if (ngx_http_proxy_redirect_follow_merge_values(cf, &conf->preserve_method,
+                                                    prev->preserve_method)
         != NGX_OK)
     {
         return NGX_CONF_ERROR;
