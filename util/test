@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+: "${TEST_NGINX_BINARY:?set TEST_NGINX_BINARY to the built nginx executable}"
+: "${NGINX_TESTS:?set NGINX_TESTS to a checkout of nginx-tests}"
+export TEST_NGINX_BINARY
+PERL5LIB=$NGINX_TESTS/lib${PERL5LIB:+:$PERL5LIB}
+export PERL5LIB
+exec prove -j1 "$root"/t/*.t

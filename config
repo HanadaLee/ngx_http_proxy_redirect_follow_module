@@ -1,0 +1,24 @@
+ngx_addon_name=ngx_http_proxy_redirect_follow_module
+
+if [ "$HTTP_PROXY" != YES ] || [ "$ngx_module_link" = DYNAMIC ]; then
+    echo "$0: error: $ngx_addon_name requires a static HTTP proxy build"
+    exit 1
+fi
+
+if [ "${NGX_EXT:-}" = NO ] || ! grep -q '^ngx_int_t ngx_http_upstream_create_next(' \
+    src/http/ngx_http_upstream.h; then
+    echo "$0: error: $ngx_addon_name requires upstream continuation support"
+    exit 1
+fi
+
+if ! grep -q '^ngx_int_t ngx_http_proxy_create_next(' \
+    src/http/modules/ngx_http_proxy_module.h; then
+    echo "$0: error: apply the HTTP proxy filter patches before configuring nginx"
+    exit 1
+fi
+
+ngx_module_type=HTTP_AUX_FILTER
+ngx_module_name=$ngx_addon_name
+ngx_module_incs=src/http/modules
+ngx_module_srcs="$ngx_addon_dir/ngx_http_proxy_redirect_follow_module.c"
+. auto/module

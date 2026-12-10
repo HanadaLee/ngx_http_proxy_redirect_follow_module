@@ -1,0 +1,87 @@
+# ngx_http_proxy_redirect_follow_module
+
+Follows live HTTP upstream redirects inside a `proxy_pass` request. The client URI remains unchanged. Requires the HTTP proxy filter framework. A dynamic connection pool is optional.
+
+## Example
+
+```nginx
+location /downloads/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_redirect_follow on;
+}
+```
+
+If the origin redirects `/downloads/latest` to `/downloads/release.tar.gz`, nginx returns the file to the client at `/downloads/latest`.
+
+## Directives
+
+### proxy_redirect_follow
+
+**Syntax:** `proxy_redirect_follow on | off;`\
+**Default:** `proxy_redirect_follow off;`\
+**Context:** `http`, `server`, `location`, `when`
+
+Enables following redirects. Relative references use the preceding upstream route and request URI. HTTP URLs use the specified destination and the location’s resolver. A network-path reference inherits the scheme. HTTPS upstream requests, Unix socket URLs and unsupported schemes are not followed.
+
+### proxy_redirect_follow_statuses
+
+**Syntax:** `proxy_redirect_follow_statuses code ...;`\
+**Default:** `proxy_redirect_follow_statuses 301 302 307 308;`\
+**Context:** `http`, `server`, `location`, `when`
+
+Sets the response codes eligible for following. Each parameter must be a literal status code from 300 to 599.
+
+### proxy_redirect_follow_location
+
+**Syntax:** `proxy_redirect_follow_location uri;`\
+**Default:** the upstream `Location` response header\
+**Context:** `http`, `server`, `location`, `when`
+
+Sets the target instead of the upstream Location header. The value can contain variables. An empty or invalid target leaves the response unchanged.
+
+### proxy_redirect_follow_host
+
+**Syntax:** `proxy_redirect_follow_host host;`\
+**Default:** the original request Host for a relative reference; the target authority for an absolute URL\
+**Context:** `http`, `server`, `location`, `when`
+
+Sets the outgoing Host header. The value can contain variables. After a change of host, a relative reference keeps the current hop’s Host. An explicit port in the target authority is preserved.
+
+### proxy_redirect_follow_max_redirects
+
+**Syntax:** `proxy_redirect_follow_max_redirects number;`\
+**Default:** `proxy_redirect_follow_max_redirects 5;`\
+**Context:** `http`, `server`, `location`, `when`
+
+Sets the maximum number of followed redirects per upstream request. The value can contain variables. A matching redirect exceeding the limit returns 502.
+
+## Variables
+
+- `$proxy_redirect_follow_redirects` — number of redirects followed by this upstream request. Starts at zero; each slice subrequest has its own count.
+- `$proxy_redirect_follow_location` — last accepted Location value after applying `proxy_redirect_follow_location`. A relative reference stays relative.
+- `$proxy_redirect_follow_host` — Host selected for the followed request, including an explicit port.
+
+The target variables are empty before the first redirect. They are available when the next upstream request headers are built. Use `volatile` for a map that reads them on multiple hops.
+
+## Proxy behavior
+
+301 and 302 change POST to GET; 303 changes methods other than GET and HEAD to GET. A followed request can replay a buffered body or rebuild one configured with `proxy_set_body`. An unbuffered client body does not prevent following if the next request discards it; a redirect that would require replaying it is passed through. Upgraded connections and HTTP/2 upstream requests are not followed. Cross-origin redirects remove Authorization, Proxy-Authorization and Cookie from the rebuilt request. Configure header controls for any deployment-specific headers. Only enable following for upstreams trusted to choose destinations reachable by the proxy.
+
+Requests using the upstream cache pass through unchanged.
+
+## Build and test
+
+Use a core that provides the `ngx_http_upstream_create_next()` API. Apply the proxy filter framework patches, then configure both static modules. Place request filters that sign the outgoing URI before this addon in the configure arguments. The `when` context requires `ngx_expr_module`.
+
+```sh
+bash "$proxy_filter/util/apply-nginx-patches.sh" "$nginx"
+cd "$nginx"
+./configure --with-http_ssl_module --with-http_slice_module \
+    --add-module="$proxy_filter" --add-module="$redirect_follow"
+make
+TEST_NGINX_BINARY="$PWD/objs/nginx" NGINX_TESTS="$nginx_tests" sh "$redirect_follow/util/test"
+```
+
+## License
+
+[BSD 2-Clause](LICENSE).

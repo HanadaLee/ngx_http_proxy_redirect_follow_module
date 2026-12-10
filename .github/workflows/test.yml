@@ -1,0 +1,73 @@
+name: Test
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [plain, minimal, filter, dynamic]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          repository: HanadaLee/nginx-ext
+          ref: ${{ vars.NGINX_EXT_REF || '1.31.11' }}
+          path: .ci/nginx
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: nginx/nginx-tests
+          path: .ci/nginx-tests
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: HanadaLee/ngx_http_proxy_filter_module
+          ref: ${{ vars.PROXY_FILTER_REF || 'main' }}
+          path: .ci/proxy-filter
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.variant == 'filter'
+        with:
+          repository: HanadaLee/ngx_expr_module
+          ref: '1.0.3'
+          path: .ci/expr
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.variant == 'filter'
+        with:
+          repository: HanadaLee/ngx_http_proxy_headers_control_module
+          ref: '1.0.1'
+          path: .ci/proxy-headers-control
+          persist-credentials: false
+      - name: Build and run regression tests
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libpcre2-dev libssl-dev zlib1g-dev
+          root=$PWD
+          cd .ci/nginx
+          args=(--with-debug --with-http_ssl_module --with-http_slice_module --with-http_v2_module)
+          if [[ $VARIANT == minimal ]]; then
+            args=(--with-debug --without-http-cache)
+          elif [[ $VARIANT == filter ]]; then
+            args+=(--add-module="$root/.ci/expr")
+            export TEST_NGINX_FOLLOW_EXPR=1 TEST_NGINX_FOLLOW_SSL_WHEN=1
+          fi
+          bash "$root/.ci/proxy-filter/util/apply-nginx-patches.sh" "$PWD"
+          args+=(--add-module="$root/.ci/proxy-filter" --add-module="$root/.ci/proxy-filter/t")
+          if [[ $VARIANT == filter ]]; then
+            args+=(--add-module="$root/.ci/proxy-headers-control")
+            export TEST_NGINX_FOLLOW_HEADERS_CONTROL=1
+          fi
+          export TEST_NGINX_EXT_SLICE=1 TEST_NGINX_FOLLOW_FILTER=1
+          if [[ $VARIANT == dynamic ]]; then export TEST_NGINX_FOLLOW_DYNAMIC=1; fi
+          conf=auto/configure; [[ -f $conf ]] || conf=configure
+          sh "$conf" "${args[@]}" --add-module="$root"
+          make -j2
+          TEST_NGINX_BINARY="$PWD/objs/nginx" NGINX_TESTS="$root/.ci/nginx-tests" sh "$root/util/test"
