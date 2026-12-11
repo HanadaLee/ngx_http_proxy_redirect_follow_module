@@ -23,7 +23,7 @@ typedef struct ngx_http_proxy_redirect_follow_slice_s
 
 typedef struct {
     ngx_array_t                             *enabled;
-    ngx_array_t                             *preserve_method;
+    ngx_array_t                             *keep_method;
     ngx_array_t                             *bypass;
     ngx_array_t                             *statuses;
     ngx_array_t                             *location;
@@ -115,7 +115,7 @@ static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, enabled),
       NULL },
 
-    { ngx_string("proxy_redirect_follow_preserve_method"),
+    { ngx_string("proxy_redirect_follow_keep_method"),
       NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
 #if (NGX_EXPR)
                         |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
@@ -124,7 +124,7 @@ static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
                         |NGX_CONF_TAKE1,
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
-      offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, preserve_method),
+      offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, keep_method),
       NULL },
 
     { ngx_string("proxy_redirect_follow_bypass"),
@@ -1285,7 +1285,7 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
     ctx = ngx_http_get_module_ctx(r, ngx_http_proxy_redirect_follow_module);
 
     discard = ctx && ctx->discard_body;
-    cv = ngx_http_proxy_redirect_follow_value(r, conf->preserve_method);
+    cv = ngx_http_proxy_redirect_follow_value(r, conf->keep_method);
 
     if (cv == NULL || cv->value.len != 2) {
         switch (status) {
@@ -1939,7 +1939,7 @@ ngx_http_proxy_redirect_follow_set(ngx_conf_t *cf, ngx_command_t *cmd,
         return NGX_CONF_ERROR;
     }
 
-    if (slot == &flcf->enabled || slot == &flcf->preserve_method) {
+    if (slot == &flcf->enabled || slot == &flcf->keep_method) {
         if (text.len == 2 && ngx_strncmp(text.data, "on", 2) == 0) {
             if (slot == &flcf->enabled) {
                 flcf->may_follow = 1;
@@ -2014,8 +2014,8 @@ ngx_http_proxy_redirect_follow_merge_loc_conf(ngx_conf_t *cf, void *parent,
     ngx_conf_merge_value(conf->slice_reuse, prev->slice_reuse, 0);
 #endif
 
-    if (ngx_http_proxy_redirect_follow_merge_values(cf, &conf->preserve_method,
-                                                    prev->preserve_method)
+    if (ngx_http_proxy_redirect_follow_merge_values(cf, &conf->keep_method,
+                                                    prev->keep_method)
         != NGX_OK)
     {
         return NGX_CONF_ERROR;

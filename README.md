@@ -23,10 +23,10 @@ If the origin redirects `/downloads/latest` to `/downloads/release.tar.gz`, ngin
 
 Enables following redirects. Relative references use the preceding upstream route and request URI. HTTP and HTTPS URLs use the specified destination and the location’s resolver. A network-path reference inherits the scheme. Unix socket URLs and unsupported schemes are not followed.
 
-### proxy_redirect_follow_preserve_method
+### proxy_redirect_follow_keep_method
 
-**Syntax:** `proxy_redirect_follow_preserve_method on | off;`\
-**Default:** `proxy_redirect_follow_preserve_method off;`\
+**Syntax:** `proxy_redirect_follow_keep_method on | off;`\
+**Default:** `proxy_redirect_follow_keep_method off;`\
 **Context:** `http`, `server`, `location`, `when`
 
 Preserves the upstream request method when following a redirect. By default, 301 and 302 change POST to GET; 303 changes any method other than GET or HEAD to GET. Changing the method to GET discards the request body.

@@ -22,7 +22,7 @@ http {
         proxy_set_header X-Follow $proxy_redirect_follow_redirects;
         proxy_redirect_follow_bypass $arg_skip $upstream_http_x_stop;
         location /keep/ {
-            proxy_redirect_follow_preserve_method on;
+            proxy_redirect_follow_keep_method on;
             proxy_pass http://127.0.0.1:8081/;
         }
         location /replace/ {
@@ -32,7 +32,7 @@ http {
         }
         location /actual/ {
             proxy_method PUT;
-            proxy_redirect_follow_preserve_method on;
+            proxy_redirect_follow_keep_method on;
             proxy_pass http://127.0.0.1:8081/;
         }
         location /stream/ {

@@ -41,7 +41,7 @@ http {
             proxy_redirect_follow_location $upstream_http_location;
             proxy_redirect_follow_host example.test;
             proxy_redirect_follow_max_redirects 2;
-            when enabled { proxy_redirect_follow_preserve_method on; }
+            when enabled { proxy_redirect_follow_keep_method on; }
             proxy_pass http://127.0.0.1:8081;
         }
         location / { proxy_pass http://127.0.0.1:8081; }
@@ -69,4 +69,4 @@ like(http_get('/missing?on=yes&name=x&n=0'), qr/^HTTP\/1\.[01] 502/, 'conditiona
 like(http("POST /method?on=yes HTTP/1.0\r\nContent-Length: 0\r\n\r\n"),
      qr/POST$/, 'when preserves the upstream method');
 like(http("POST /method HTTP/1.0\r\nContent-Length: 0\r\n\r\n"),
-     qr/GET$/, 'unmatched preserve_method uses the default');
+     qr/GET$/, 'unmatched keep_method uses the default');
