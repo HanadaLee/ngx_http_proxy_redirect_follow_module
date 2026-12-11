@@ -13,58 +13,46 @@
 #endif
 
 
-#if (NGX_EXPR)
-#define NGX_HTTP_PROXY_REDIRECT_FOLLOW_WHEN                                   \
-    (NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF|NGX_HTTP_LOC_WHEN_CONF)
-#else
-#define NGX_HTTP_PROXY_REDIRECT_FOLLOW_WHEN  0
-#endif
-
-#define NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF                                   \
-    (NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF                   \
-     |NGX_HTTP_PROXY_REDIRECT_FOLLOW_WHEN)
-
-
 typedef struct {
-    ngx_array_t  *enabled;
-    ngx_array_t  *preserve_method;
-    ngx_array_t  *bypass;
-    ngx_array_t  *statuses;
-    ngx_array_t  *location;
-    ngx_array_t  *host;
+    ngx_array_t                             *enabled;
+    ngx_array_t                             *preserve_method;
+    ngx_array_t                             *bypass;
+    ngx_array_t                             *statuses;
+    ngx_array_t                             *location;
+    ngx_array_t                             *host;
 #if (NGX_HTTP_SSL)
-    ngx_array_t  *ssl_name;
+    ngx_array_t                             *ssl_name;
 #endif
-    ngx_array_t  *max_redirects;
-    unsigned      may_follow:1;
+    ngx_array_t                             *max_redirects;
+    unsigned                                 may_follow:1;
 } ngx_http_proxy_redirect_follow_loc_conf_t;
 
 
 typedef struct {
-    ngx_uint_t                 hops;
-    ngx_str_t                  redirects;
-    ngx_str_t                  location;
-    ngx_str_t                  ssl_server_name;
-    ngx_str_t                  uri;
-    ngx_str_t                  host;
-    ngx_str_t                  method;
-    ngx_uint_t                 cross_origin;
-    ngx_uint_t                 discard_body;
+    ngx_uint_t                               hops;
+    ngx_str_t                                redirects;
+    ngx_str_t                                location;
+    ngx_str_t                                ssl_server_name;
+    ngx_str_t                                uri;
+    ngx_str_t                                host;
+    ngx_str_t                                method;
+    ngx_uint_t                               cross_origin;
+    ngx_uint_t                               discard_body;
 #if (NGX_HTTP_CACHE)
-    time_t                     cache_deadline;
+    time_t                                   cache_deadline;
 #endif
-    ngx_int_t                (*create_request)(ngx_http_request_t *r);
+    ngx_http_handler_pt                      create_request;
 #if (NGX_HTTP_SSL)
-    ngx_http_upstream_conf_t  *base_conf;
+    ngx_http_upstream_conf_t                *base_conf;
 #endif
 } ngx_http_proxy_redirect_follow_ctx_t;
 
 
 typedef struct {
-    ngx_str_t                      uri;
-    ngx_str_t                      authority;
-    ngx_http_upstream_resolved_t  *resolved;
-    ngx_uint_t                     ssl;
+    ngx_str_t                                uri;
+    ngx_str_t                                authority;
+    ngx_http_upstream_resolved_t            *resolved;
+    ngx_uint_t                               ssl;
 } ngx_http_proxy_redirect_follow_target_t;
 
 
@@ -82,14 +70,24 @@ static ngx_int_t ngx_http_proxy_redirect_follow_variable(ngx_http_request_t *r,
 static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
 
     { ngx_string("proxy_redirect_follow"),
-      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
+#if (NGX_EXPR)
+                        |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
+                        |NGX_HTTP_LOC_WHEN_CONF
+#endif
+                        |NGX_CONF_TAKE1,
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, enabled),
       NULL },
 
     { ngx_string("proxy_redirect_follow_preserve_method"),
-      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
+#if (NGX_EXPR)
+                        |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
+                        |NGX_HTTP_LOC_WHEN_CONF
+#endif
+                        |NGX_CONF_TAKE1,
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, preserve_method),
@@ -103,21 +101,36 @@ static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
       NULL },
 
     { ngx_string("proxy_redirect_follow_statuses"),
-      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_1MORE,
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
+#if (NGX_EXPR)
+                        |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
+                        |NGX_HTTP_LOC_WHEN_CONF
+#endif
+                        |NGX_CONF_1MORE,
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, statuses),
       NULL },
 
     { ngx_string("proxy_redirect_follow_location"),
-      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
+#if (NGX_EXPR)
+                        |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
+                        |NGX_HTTP_LOC_WHEN_CONF
+#endif
+                        |NGX_CONF_TAKE1,
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, location),
       NULL },
 
     { ngx_string("proxy_redirect_follow_host"),
-      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
+#if (NGX_EXPR)
+                        |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
+                        |NGX_HTTP_LOC_WHEN_CONF
+#endif
+                        |NGX_CONF_TAKE1,
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, host),
@@ -125,7 +138,12 @@ static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
 
 #if (NGX_HTTP_SSL)
     { ngx_string("proxy_redirect_follow_ssl_name"),
-      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
+#if (NGX_EXPR)
+                        |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
+                        |NGX_HTTP_LOC_WHEN_CONF
+#endif
+                        |NGX_CONF_TAKE1,
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, ssl_name),
@@ -133,7 +151,12 @@ static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
 #endif
 
     { ngx_string("proxy_redirect_follow_max_redirects"),
-      NGX_HTTP_PROXY_REDIRECT_FOLLOW_CONF|NGX_CONF_TAKE1,
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
+#if (NGX_EXPR)
+                        |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
+                        |NGX_HTTP_LOC_WHEN_CONF
+#endif
+                        |NGX_CONF_TAKE1,
       ngx_http_proxy_redirect_follow_set,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, max_redirects),
