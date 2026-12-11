@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [plain, minimal, filter, dynamic]
+        variant: [plain, minimal, slice-no-cache, filter, dynamic]
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -55,6 +55,8 @@ jobs:
           args=(--with-debug --with-http_ssl_module --with-http_slice_module --with-http_v2_module)
           if [[ $VARIANT == minimal ]]; then
             args=(--with-debug --without-http-cache)
+          elif [[ $VARIANT == slice-no-cache ]]; then
+            args=(--with-debug --without-http-cache --with-http_slice_module)
           elif [[ $VARIANT == filter ]]; then
             args+=(--add-module="$root/.ci/expr")
             export TEST_NGINX_FOLLOW_EXPR=1 TEST_NGINX_FOLLOW_SSL_WHEN=1

@@ -7,7 +7,7 @@ use strict;
 use Test::More;
 use Test::Nginx;
 
-my $t=Test::Nginx->new()->has(qw/http proxy slice rewrite/)->plan(10);
+my $t=Test::Nginx->new()->has(qw/http proxy slice rewrite cache/)->plan(10);
 chmod 0755, $t->testdir() or die $!;
 $t->write_file('target', '0123456789abcdefghijklmnopqrstuvwxyz');
 my $slice = $ENV{TEST_NGINX_EXT_SLICE} ? 'slice on; slice_size 5;' : 'slice 5;';

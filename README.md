@@ -79,9 +79,17 @@ Sets the name used for certificate verification and, when `proxy_ssl_server_name
 
 Sets the maximum number of followed redirects per upstream request. The value can contain variables. A matching redirect exceeding the limit returns 502.
 
+### proxy_redirect_follow_slice_reuse
+
+**Syntax:** `proxy_redirect_follow_slice_reuse on | off;`\
+**Default:** `proxy_redirect_follow_slice_reuse off;`\
+**Context:** `http`, `server`, `location`
+
+Reuses the redirect target for subsequent slices of the same GET request. Each slice checks its own cache key first. The first slice to follow a redirect and receive a 206 supplies the route for later cache misses. Enable this only when the target is valid for all byte ranges. Requires the HTTP slice module.
+
 ## Variables
 
-- `$proxy_redirect_follow_redirects` — number of redirects followed by this upstream request. Starts at zero; each slice subrequest has its own count.
+- `$proxy_redirect_follow_redirects` — number of redirects followed by this upstream request. Starts at zero. A slice that reuses a target inherits the hop count; `$upstream_status` records only the responses that slice actually received.
 - `$proxy_redirect_follow_location` — last accepted Location value after applying `proxy_redirect_follow_location`. A relative reference stays relative.
 - `$proxy_redirect_follow_host` — Host selected for the followed request, including an explicit port.
 - `$proxy_redirect_follow_ssl_server_name` — DNS name selected for SNI on the followed HTTPS request. Empty for HTTP, IP literals, or when SNI is disabled.

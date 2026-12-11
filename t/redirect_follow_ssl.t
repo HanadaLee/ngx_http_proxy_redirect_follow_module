@@ -17,7 +17,11 @@ system('openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '2',
 my $dynamic = $ENV{TEST_NGINX_FOLLOW_DYNAMIC};
 my $expr = $ENV{TEST_NGINX_FOLLOW_EXPR};
 my $ssl_when = $ENV{TEST_NGINX_FOLLOW_SSL_WHEN};
-$t->plan(24 + ($dynamic ? 5 : 0) + ($expr ? 2 : 0) + ($ssl_when ? 1 : 0));
+my $slices = $t->has_module('slice');
+my $slice = $ENV{TEST_NGINX_EXT_SLICE} ? 'slice on; slice_size 5;' : 'slice 5;';
+$t->write_file('download', '0123456789abcde');
+chmod 0755, $d or die $!;
+$t->plan(24 + ($slices ? 3 : 0) + ($dynamic ? 5 : 0) + ($expr ? 2 : 0) + ($ssl_when ? 1 : 0));
 my $config = <<'EOF';
 %%TEST_GLOBALS%%
 daemon off;
@@ -25,6 +29,7 @@ events {}
 http {
     %%TEST_GLOBALS_HTTP%%
     resolver 127.0.0.1:%%PORT_8994_UDP%% ipv6=off;
+    log_format ranges '$http_range $ssl_server_name $http_x_metadata $http_x_count';
     %%POOL%%
     %%EXPR%%
     upstream named_rr { server 127.0.0.1:8084; server 127.0.0.1:8085; keepalive 4; }
@@ -51,12 +56,17 @@ http {
             proxy_pass https://named_rr/;
         }
         %%CONDITION%%
+        %%SLICES%%
         location /ok/ { proxy_ssl_trusted_certificate target.crt; proxy_ssl_verify on; proxy_pass http://127.0.0.1:8081/; }
         location /mtls/ { proxy_ssl_certificate target.crt; proxy_ssl_certificate_key target.key; proxy_ssl_trusted_certificate target.crt; proxy_ssl_verify off; proxy_pass https://127.0.0.1:8083/; }
         location /untrusted/ { proxy_ssl_verify off; proxy_pass http://127.0.0.1:8081/; }
     }
     server {
         listen 127.0.0.1:8081;
+        location = /tls-ranges {
+            access_log %%TESTDIR%%/entry.log ranges;
+            return 302 https://target.test:%%PORT_8082%%/download;
+        }
         location = /dnsmeta { return 302 https://target.test:%%PORT_8082%%/echo; }
         location = /peer { return 302 https://127.0.0.1:%%PORT_8082%%/echo; }
         location = /good { return 301 https://target.test:%%PORT_8082%%/here; }
@@ -71,6 +81,7 @@ http {
         ssl_client_certificate target.crt;
         ssl_verify_client optional;
         absolute_redirect off;
+        location = /download { root %%TESTDIR%%; access_log %%TESTDIR%%/ranges.log ranges; }
         location = /echo { return 200 "sni=$ssl_server_name;meta=$http_x_metadata;host=$http_host;hops=$http_x_count;first=$arg_first;connection=$connection"; }
         location = /relative { return 302 /echo?first=$ssl_server_name; }
         location = /rr-start { return 302 /rr-end?p=$server_port; }
@@ -88,6 +99,20 @@ http {
     }
 }
 EOF
+my $slice_loc = $slices ? qq{
+    location = /tls-ranges {
+        $slice
+        proxy_redirect_follow_slice_reuse on;
+        proxy_redirect_follow_ssl_name alt.test;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate target.crt;
+        proxy_set_header Range \$slice_range;
+        proxy_set_header X-Metadata \$proxy_redirect_follow_ssl_server_name;
+        proxy_set_header X-Count \$proxy_redirect_follow_redirects;
+        proxy_pass http://127.0.0.1:8081;
+    }
+} : '';
+$config =~ s/%%SLICES%%/$slice_loc/;
 my $pool = $dynamic ? 'proxy_dynamic_keepalive 8;' : '';
 my $condition = $expr ? 'expr alternate str_eq $arg_mode alt;' : '';
 my $location = $expr ? 'location /conditional/ { when alternate { proxy_redirect_follow_ssl_name $arg_tls; } proxy_ssl_trusted_certificate target.crt; proxy_ssl_verify on; proxy_pass http://127.0.0.1:8081/; }' : '';
@@ -173,4 +198,12 @@ if ($dynamic) {
     ok(!grep(!defined, @ids), 'each pooled response reports the requested TLS name');
     isnt($ids[0], $ids[1], 'different TLS names use different dynamic connections');
     is($ids[0], $ids[2], 'the same TLS name can reuse its dynamic connection');
+}
+
+if ($slices) {
+    like(http_get('/tls-ranges'), qr/0123456789abcde$/, 'verified HTTPS target serves all slices');
+    is(scalar(split /\n/, $t->read_file('entry.log')), 1, 'one live redirect to the DNS target');
+    my @log = split /\n/, $t->read_file('ranges.log');
+    is_deeply(\@log, [map { "$_ alt.test alt.test 1" } qw/bytes=0-4 bytes=5-9 bytes=10-14/],
+              'all slices send the selected SNI and rebuild their per-request metadata');
 }

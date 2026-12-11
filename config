@@ -17,6 +17,10 @@ if ! grep -q '^ngx_int_t ngx_http_proxy_create_next(' \
     exit 1
 fi
 
+if [ "$HTTP_SLICE" = YES ]; then
+    have=NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE . auto/have
+fi
+
 ngx_module_type=HTTP_AUX_FILTER
 ngx_module_name=$ngx_addon_name
 ngx_module_incs=src/http/modules

@@ -13,6 +13,14 @@
 #endif
 
 
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+extern ngx_module_t  ngx_http_slice_filter_module;
+
+typedef struct ngx_http_proxy_redirect_follow_slice_s
+    ngx_http_proxy_redirect_follow_slice_t;
+#endif
+
+
 typedef struct {
     ngx_array_t                             *enabled;
     ngx_array_t                             *preserve_method;
@@ -24,6 +32,9 @@ typedef struct {
     ngx_array_t                             *ssl_name;
 #endif
     ngx_array_t                             *max_redirects;
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+    ngx_flag_t                               slice_reuse;
+#endif
     unsigned                                 may_follow:1;
 } ngx_http_proxy_redirect_follow_loc_conf_t;
 
@@ -41,6 +52,13 @@ typedef struct {
 #if (NGX_HTTP_CACHE)
     time_t                                   cache_deadline;
 #endif
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+    ngx_http_proxy_redirect_follow_slice_t  *slice;
+    unsigned                                 inherited:1;
+#if (NGX_HTTP_CACHE)
+    unsigned                                 no_cache:1;
+#endif
+#endif
     ngx_http_handler_pt                      create_request;
 #if (NGX_HTTP_SSL)
     ngx_http_upstream_conf_t                *base_conf;
@@ -54,6 +72,22 @@ typedef struct {
     ngx_http_upstream_resolved_t            *resolved;
     ngx_uint_t                               ssl;
 } ngx_http_proxy_redirect_follow_target_t;
+
+
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+
+struct ngx_http_proxy_redirect_follow_slice_s {
+    void                                    *chain;
+    ngx_http_proxy_redirect_follow_ctx_t    *source;
+    ngx_http_upstream_conf_t                *conf;
+    ngx_http_upstream_resolved_t             resolved;
+    ngx_str_t                                schema;
+    ngx_str_t                                authority;
+    ngx_str_t                                port;
+    ngx_uint_t                               ssl;
+};
+
+#endif
 
 
 static ngx_int_t ngx_http_proxy_redirect_follow_add_variables(ngx_conf_t *cf);
@@ -161,6 +195,15 @@ static ngx_command_t  ngx_http_proxy_redirect_follow_commands[] = {
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, max_redirects),
       NULL },
+
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+    { ngx_string("proxy_redirect_follow_slice_reuse"),
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_FLAG,
+      ngx_conf_set_flag_slot,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_proxy_redirect_follow_loc_conf_t, slice_reuse),
+      NULL },
+#endif
 
       ngx_null_command
 };
@@ -1408,6 +1451,12 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
     }
 
     u = r->upstream;
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+    ctx->inherited = 0;
+#if (NGX_HTTP_CACHE)
+    ctx->no_cache = !u->cacheable;
+#endif
+#endif
     pctx = ngx_http_get_module_ctx(r, ngx_http_proxy_module);
     u->resolved = ur;
     u->ssl = ssl;
@@ -1468,6 +1517,220 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
 }
 
 
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+
+/* Only clones in the same slice chain can consume this route. */
+static ngx_int_t
+ngx_http_proxy_redirect_follow_save_slice(ngx_http_request_t *r,
+    ngx_http_upstream_t *u)
+{
+    void                                       *chain;
+    ngx_http_proxy_redirect_follow_ctx_t       *ctx, *main;
+    ngx_http_proxy_redirect_follow_slice_t     *slice;
+    ngx_http_proxy_redirect_follow_loc_conf_t  *conf;
+    ngx_http_proxy_ctx_t                       *pctx;
+
+    conf = ngx_http_get_module_loc_conf(r,
+                                        ngx_http_proxy_redirect_follow_module);
+    if (!conf->slice_reuse || r->background || r->main->method != NGX_HTTP_GET
+        || (r != r->main && r->parent != r->main)
+        || r->loc_conf != r->main->loc_conf)
+    {
+        return NGX_OK;
+    }
+
+    ctx = ngx_http_get_module_ctx(r, ngx_http_proxy_redirect_follow_module);
+    if (ctx == NULL || !ctx->hops || ctx->inherited) {
+        return NGX_OK;
+    }
+
+    chain = ngx_http_get_module_ctx(r->main, ngx_http_slice_filter_module);
+    if (chain == NULL
+        || chain != ngx_http_get_module_ctx(r, ngx_http_slice_filter_module))
+    {
+        return NGX_OK;
+    }
+
+    main = ngx_http_get_module_ctx(r->main,
+                                   ngx_http_proxy_redirect_follow_module);
+    if (main == NULL) {
+        /* The main request may have served its slice from cache. */
+        main = ngx_pcalloc(r->pool,
+                           sizeof(ngx_http_proxy_redirect_follow_ctx_t));
+        if (main == NULL) {
+            return NGX_ERROR;
+        }
+
+        ngx_http_set_ctx(r->main, main, ngx_http_proxy_redirect_follow_module);
+    }
+
+    slice = main->slice;
+    if (slice == NULL) {
+        slice = ngx_palloc(r->pool,
+                           sizeof(ngx_http_proxy_redirect_follow_slice_t));
+        if (slice == NULL) {
+            return NGX_ERROR;
+        }
+
+        main->slice = slice;
+    }
+
+    pctx = ngx_http_get_module_ctx(r, ngx_http_proxy_module);
+    slice->chain = chain;
+    slice->source = ctx;
+    slice->conf = u->conf;
+
+    ngx_memzero(&slice->resolved, sizeof(ngx_http_upstream_resolved_t));
+    if (u->resolved) {
+        /* Keep the endpoint, but never a resolver context or its answers. */
+        slice->resolved.host = u->resolved->host;
+        slice->resolved.port = u->resolved->port;
+        slice->resolved.no_port = u->resolved->no_port;
+        slice->resolved.sockaddr = u->resolved->sockaddr;
+        slice->resolved.socklen = u->resolved->socklen;
+        slice->resolved.name = u->resolved->name;
+        slice->resolved.naddrs = u->resolved->sockaddr ? 1 : 0;
+    }
+
+    slice->ssl = u->ssl;
+    slice->schema = u->schema;
+    slice->authority = pctx->vars.host_header;
+    slice->port = pctx->vars.port;
+
+    return NGX_OK;
+}
+
+
+/* The original cache key and lookup have already been processed here. */
+static ngx_int_t
+ngx_http_proxy_redirect_follow_create_slice(ngx_http_request_t *r)
+{
+    ngx_int_t                                   rc;
+    ngx_http_upstream_t                        *u;
+    ngx_http_complex_value_t                   *cv;
+    ngx_http_upstream_resolved_t               *ur;
+    ngx_http_proxy_ctx_t                       *pctx;
+    ngx_http_proxy_redirect_follow_slice_t     *slice;
+    ngx_http_proxy_redirect_follow_ctx_t       *ctx, *source;
+    ngx_http_proxy_redirect_follow_loc_conf_t  *conf;
+
+    u = r->upstream;
+    ctx = ngx_http_get_module_ctx(r, ngx_http_proxy_redirect_follow_module);
+    slice = ctx->slice;
+    ctx->slice = NULL;
+    u->create_request = ctx->create_request;
+
+    conf = ngx_http_get_module_loc_conf(r,
+                                        ngx_http_proxy_redirect_follow_module);
+    cv = ngx_http_proxy_redirect_follow_value(r, conf->enabled);
+    if (cv == NULL || cv->value.len != 2 || u->store
+        || r->headers_in.upgrade)
+    {
+        return u->create_request(r);
+    }
+
+    rc = ngx_http_test_predicates(r, conf->bypass);
+    if (rc == NGX_ERROR) {
+        return NGX_ERROR;
+    }
+
+    if (rc == NGX_DECLINED) {
+        return u->create_request(r);
+    }
+
+    source = slice->source;
+    ctx->inherited = 1;
+    ctx->hops = source->hops;
+    ctx->method = source->method;
+    ctx->uri = source->uri;
+    ctx->location = source->location;
+    ctx->host = source->host;
+    ctx->ssl_server_name = source->ssl_server_name;
+    ctx->cross_origin = source->cross_origin;
+    ctx->discard_body = source->discard_body;
+#if (NGX_HTTP_SSL)
+    ctx->base_conf = u->conf;
+#endif
+#if (NGX_HTTP_CACHE)
+    ctx->cache_deadline = source->cache_deadline;
+    if (source->no_cache) {
+        u->cacheable = 0;
+    }
+#endif
+
+    u->continuation = 1;
+    u->conf = slice->conf;
+    u->schema = slice->schema;
+    u->ssl = slice->ssl;
+    u->resolved = NULL;
+
+    if (slice->resolved.host.len) {
+        ur = ngx_palloc(r->pool, sizeof(ngx_http_upstream_resolved_t));
+        if (ur == NULL) {
+            return NGX_ERROR;
+        }
+
+        *ur = slice->resolved;
+        u->resolved = ur;
+    }
+
+    pctx = ngx_http_get_module_ctx(r, ngx_http_proxy_module);
+    pctx->vars.schema = slice->schema;
+    pctx->vars.host_header = slice->authority;
+    pctx->vars.port = slice->port;
+
+    if (ctx->discard_body) {
+        u->create_request = ngx_http_proxy_redirect_follow_create_request;
+    }
+
+    return u->create_request(r);
+}
+
+
+static ngx_int_t
+ngx_http_proxy_redirect_follow_slice_access(ngx_http_request_t *r,
+    ngx_http_proxy_filter_ctx_t *f)
+{
+    ngx_http_proxy_redirect_follow_ctx_t       *ctx, *main;
+    ngx_http_proxy_redirect_follow_loc_conf_t  *conf;
+
+    if (r->parent != r->main || r->background
+        || r->upstream->output.tag != (ngx_buf_tag_t) &ngx_http_proxy_module)
+    {
+        return NGX_DECLINED;
+    }
+
+    main = ngx_http_get_module_ctx(r->main,
+                                   ngx_http_proxy_redirect_follow_module);
+    if (main == NULL || main->slice == NULL
+        || ngx_http_get_module_ctx(r, ngx_http_slice_filter_module)
+           != main->slice->chain)
+    {
+        return NGX_DECLINED;
+    }
+
+    conf = ngx_http_get_module_loc_conf(r,
+                                        ngx_http_proxy_redirect_follow_module);
+    if (!conf->slice_reuse || r->loc_conf != r->main->loc_conf) {
+        return NGX_DECLINED;
+    }
+
+    ctx = ngx_pcalloc(r->pool, sizeof(ngx_http_proxy_redirect_follow_ctx_t));
+    if (ctx == NULL) {
+        return NGX_ERROR;
+    }
+
+    ngx_http_set_ctx(r, ctx, ngx_http_proxy_redirect_follow_module);
+    ctx->slice = main->slice;
+    ctx->create_request = r->upstream->create_request;
+    r->upstream->create_request = ngx_http_proxy_redirect_follow_create_slice;
+
+    return NGX_DECLINED;
+}
+
+#endif
+
+
 static ngx_int_t
 ngx_http_proxy_redirect_follow_header_filter(ngx_http_request_t *r,
     ngx_http_proxy_filter_ctx_t *f)
@@ -1501,6 +1764,14 @@ ngx_http_proxy_redirect_follow_header_filter(ngx_http_request_t *r,
         if (ctx) {
             ngx_http_proxy_redirect_follow_cache(r, u, ctx);
         }
+    }
+#endif
+
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+    if (status == NGX_HTTP_PARTIAL_CONTENT && u->continuation
+        && ngx_http_proxy_redirect_follow_save_slice(r, u) != NGX_OK)
+    {
+        return NGX_ERROR;
     }
 #endif
 
@@ -1700,6 +1971,9 @@ ngx_http_proxy_redirect_follow_create_loc_conf(ngx_conf_t *cf)
     }
 
     conf->bypass = NGX_CONF_UNSET_PTR;
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+    conf->slice_reuse = NGX_CONF_UNSET;
+#endif
 
     return conf;
 }
@@ -1736,6 +2010,9 @@ ngx_http_proxy_redirect_follow_merge_loc_conf(ngx_conf_t *cf, void *parent,
     }
 
     ngx_conf_merge_ptr_value(conf->bypass, prev->bypass, NULL);
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+    ngx_conf_merge_value(conf->slice_reuse, prev->slice_reuse, 0);
+#endif
 
     if (ngx_http_proxy_redirect_follow_merge_values(cf, &conf->preserve_method,
                                                     prev->preserve_method)
@@ -1805,6 +2082,15 @@ ngx_http_proxy_redirect_follow_init(ngx_conf_t *cf)
     ngx_http_proxy_filter_main_conf_t  *pmcf;
 
     pmcf = ngx_http_conf_get_module_main_conf(cf, ngx_http_proxy_filter_module);
+
+#if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
+    h = ngx_array_push(&pmcf->phases[NGX_HTTP_PROXY_ACCESS_FILTER]);
+    if (h == NULL) {
+        return NGX_ERROR;
+    }
+
+    *h = ngx_http_proxy_redirect_follow_slice_access;
+#endif
 
     h = ngx_array_push(&pmcf->phases[NGX_HTTP_PROXY_REQUEST_FILTER]);
     if (h == NULL) {
