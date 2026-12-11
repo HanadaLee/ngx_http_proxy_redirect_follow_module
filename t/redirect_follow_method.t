@@ -8,7 +8,7 @@ use Test::More;
 use Test::Nginx;
 use IO::Socket::INET;
 
-my $t = Test::Nginx->new()->has(qw/http proxy rewrite/)->plan(19);
+my $t = Test::Nginx->new()->has(qw/http proxy rewrite/)->plan(20);
 $t->write_file_expand('nginx.conf', <<'EOF');
 %%TEST_GLOBALS%%
 daemon off;
@@ -18,7 +18,6 @@ http {
     server {
         listen 127.0.0.1:8080;
         proxy_redirect_follow on;
-        proxy_redirect_follow_statuses 301 302 303 307 308;
         proxy_set_header X-Follow $proxy_redirect_follow_redirects;
         proxy_redirect_follow_bypass $arg_skip $upstream_http_x_stop;
         location /keep/ {
@@ -73,8 +72,8 @@ $t->run_daemon(sub {
 });
 $t->run();
 for my $case (['302','POST','GET::-:1'], ['302','PUT','PUT:abc:text/plain:1'],
-              ['303','PUT','GET::-:1'], ['307','POST','POST:abc:text/plain:1'],
-              ['307','PUT','PUT:abc:text/plain:1']) {
+              ['303','POST','GET::-:1'], ['303','PUT','GET::-:1'],
+              ['307','POST','POST:abc:text/plain:1'], ['307','PUT','PUT:abc:text/plain:1']) {
     my ($code,$method,$expected) = @$case;
     like(http("$method /$code HTTP/1.0\r\nContent-Type: text/plain\r\nContent-Length: 3\r\n\r\nabc"),
          qr/X-Report: \Q$expected\E/i, "$code $method follows with the correct method and body");

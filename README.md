@@ -42,7 +42,7 @@ Disables following the current redirect if any parameter is nonempty and is not 
 ### proxy_redirect_follow_statuses
 
 **Syntax:** `proxy_redirect_follow_statuses code ...;`\
-**Default:** `proxy_redirect_follow_statuses 301 302 307 308;`\
+**Default:** `proxy_redirect_follow_statuses 301 302 303 307 308;`\
 **Context:** `http`, `server`, `location`, `when`
 
 Sets the response codes eligible for following. Each parameter must be a literal status code from 300 to 599.

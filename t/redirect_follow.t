@@ -116,7 +116,8 @@ ok(defined $id1 && defined $id2 && $id1 ne $id2, 'native direct works on separat
 is("$count1/$count2", '1/1', 'neither request required a reusable connection');
 like(http("GET /test/if-range HTTP/1.0\r\nRange: bytes=1-2,5-6\r\nIf-Range: \"v1\"\r\n\r\n"),qr/range=bytes=1-2,5-6;validator="v1"/,'multi-range and If-Range travel together');
 for my $s (qw/unix fragment scheme dup/) { like(http_get("/test/$s"),qr!^HTTP/1\.[01] 302!,"decline $s"); }
-like(http_get('/test/see'),qr!^HTTP/1\.[01] 303!, '303 is not followed by default');
+like(http_get('/test/see'), qr!A:/file:initial\.test:1:Basic fixture:GET$!,
+     '303 follows by default and preserves GET');
 like(http_get('/signed/rel'), qr/Digest fixture:GET/, 'relative redirect does not interpret authorization schemes');
 like(http_get('/off/direct'),qr!^HTTP/1\.[01] 307!, 'off');
 like(http_get('/custom/missing?target=/file&host=custom.test'),qr!A:/file:custom.test:1!, 'configured status, dynamic target and host');

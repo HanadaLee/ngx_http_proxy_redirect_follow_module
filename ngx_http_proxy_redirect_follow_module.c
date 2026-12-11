@@ -1058,7 +1058,8 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
             return NGX_DECLINED;
         }
 
-    } else if (status != 301 && status != 302 && status != 307 && status != 308)
+    } else if (status != 301 && status != 302 && status != 303
+               && status != 307 && status != 308)
     {
         return NGX_DECLINED;
     }
