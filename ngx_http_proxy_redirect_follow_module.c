@@ -1363,15 +1363,7 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
         host = target.authority;
 
     } else {
-        if (ctx->hops) {
-            host = ctx->host;
-
-        } else if (r->headers_in.host) {
-            host = r->headers_in.host->value;
-
-        } else {
-            host = pctx->filter_host;
-        }
+        host = pctx->filter_host;
 
         if (group == NULL && u->resolved) {
             ur = ngx_palloc(r->pool, sizeof(ngx_http_upstream_resolved_t));

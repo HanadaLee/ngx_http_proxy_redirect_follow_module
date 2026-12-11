@@ -41,6 +41,7 @@ http {
 
         proxy_http_version 1.1;
         proxy_set_header Connection "";
+        proxy_set_header Host $http_x_origin_host;
         proxy_set_header X-Metadata $proxy_redirect_follow_ssl_server_name;
         proxy_set_header X-Count $proxy_redirect_follow_redirects;
         location /override/ { proxy_redirect_follow_ssl_name $arg_tls; proxy_redirect_follow_host app.test; proxy_ssl_verify on; proxy_ssl_trusted_certificate target.crt; proxy_pass http://127.0.0.1:8081/; }
@@ -150,7 +151,7 @@ like(http_get('/relative/echo'), qr/sni=first\.test;[^\r\n]*;connection=\Q$warm\
      'ordinary HTTPS requests reuse the warmed connection');
 my @hops;
 for my $name (qw/target.test alt.test/) {
-    my $response = http("GET /relative/relative HTTP/1.1\r\nHost: $name:443\r\nConnection: close\r\n\r\n");
+    my $response = http("GET /relative/relative HTTP/1.1\r\nHost: edge.test\r\nX-Origin-Host: $name:443\r\nConnection: close\r\n\r\n");
     my ($id) = $response =~ /sni=\Q$name\E;meta=\Q$name\E;host=\Q$name\E:443;hops=1;first=first\.test;connection=(\d+)/;
     ok(defined $id, "relative TLS hop uses $name and leaves first hop unchanged");
     push @hops, $id;
@@ -167,7 +168,7 @@ for my $name (qw/first.test FIRST.TEST alt.test 127.0.0.1/) {
              "unchanged or absent SNI ($name) keeps the named round-robin group");
     }
 }
-my ($same) = http("GET /relative/relative HTTP/1.1\r\nHost: first.test\r\nConnection: close\r\n\r\n") =~ /sni=first\.test;[^\r\n]*;connection=(\d+)/;
+my ($same) = http("GET /relative/relative HTTP/1.1\r\nHost: edge.test\r\nX-Origin-Host: first.test\r\nConnection: close\r\n\r\n") =~ /sni=first\.test;[^\r\n]*;connection=(\d+)/;
 ok(defined $same, 'same-SNI redirect reached the named TLS peer');
 like(http_get('/relative/echo'), qr/sni=first\.test;[^\r\n]*;connection=\Q$same\E\b/,
      'the unchanged-SNI connection is available to ordinary named upstream requests');
@@ -182,7 +183,7 @@ if ($expr) {
 if ($dynamic) {
     my @relative;
     for my $name (qw/alt.test target.test alt.test/) {
-        my $res = http("GET /relative/relative HTTP/1.1\r\nHost: $name\r\nConnection: close\r\n\r\n");
+        my $res = http("GET /relative/relative HTTP/1.1\r\nHost: edge.test\r\nX-Origin-Host: $name\r\nConnection: close\r\n\r\n");
         my ($id) = $res =~ /sni=\Q$name\E;[^\r\n]*;connection=(\d+)/;
         push @relative, $id;
     }

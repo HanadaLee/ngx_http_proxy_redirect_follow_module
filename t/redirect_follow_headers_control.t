@@ -81,7 +81,7 @@ $t->stop();
 my ($a, $b) = (port(8081), port(8082));
 is_deeply([split /\n/, $t->read_file('wire.log')], [
     "$a /start 0 origin client present - - - -",
-    "$a /relative 1 redirect followed - yes /relative test.example -",
+    "$a /relative 1 redirect followed - yes /relative 127.0.0.1:$a -",
     "$b /absolute 2 redirect followed - yes http://127.0.0.1:$b/absolute 127.0.0.1:$b -",
     "$a /plain 0 origin client present - - - -",
     "$a /disabled 0 origin client present - - - -",

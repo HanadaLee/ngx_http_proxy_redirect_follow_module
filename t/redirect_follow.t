@@ -101,7 +101,7 @@ $t->run_daemon(sub {
     while (my $c=$s->accept()) { select undef,undef,undef,0.6; close $c; }
 });
 $t->run();
-like(http("GET /test/rel?old=1 HTTP/1.0\r\nHost: original.test\r\n\r\n"), qr!A:/dir/next\?a=%2f&a=2:original.test:1:Basic fixture!, 'relative to actual proxy URI');
+like(http("GET /test/rel?old=1 HTTP/1.0\r\nHost: original.test\r\n\r\n"), qr!A:/dir/next\?a=%2f&a=2:initial.test:1:Basic fixture!, 'relative reference uses the outgoing URI and Host, not the client Host');
 like(http_get('/test/parent'), qr!A:/file:!, 'relative dot segment');
 like(http_get('/variable-group'), qr!A:/file:!,
      'relative redirect keeps the named upstream selected by a variable');

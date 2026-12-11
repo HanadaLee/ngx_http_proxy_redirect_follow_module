@@ -58,10 +58,10 @@ Sets the target instead of the upstream Location header. The value can contain v
 ### proxy_redirect_follow_host
 
 **Syntax:** `proxy_redirect_follow_host host;`\
-**Default:** the original request Host for a relative reference; the target authority for an absolute URL\
+**Default:** the preceding upstream request’s Host for a relative reference; the target authority for an absolute URL\
 **Context:** `http`, `server`, `location`, `when`
 
-Sets the outgoing Host header. The value can contain variables. After a change of host, a relative reference keeps the current hop’s Host. An explicit port in the target authority is preserved.
+Sets the outgoing Host header. The value can contain variables. An explicit port in the target authority is preserved.
 
 ### proxy_redirect_follow_ssl_name
 
