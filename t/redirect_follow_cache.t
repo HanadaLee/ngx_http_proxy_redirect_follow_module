@@ -8,7 +8,7 @@ use Test::More;
 use IO::Socket::INET;
 use Test::Nginx;
 
-my $t = Test::Nginx->new()->has(qw/http proxy cache rewrite/)->plan(26);
+my $t = Test::Nginx->new()->has(qw/http proxy cache rewrite/)->plan(36);
 chmod 0755, $t->testdir() or die $!;
 $t->write_file_expand('nginx.conf', <<'EOF');
 %%TEST_GLOBALS%%
@@ -26,7 +26,6 @@ http {
         proxy_cache_lock on;
         proxy_cache_use_stale off;
         proxy_cache_valid 200 302 502 1h;
-        proxy_ignore_headers Cache-Control Set-Cookie Vary;
         add_header X-Cache $upstream_cache_status always;
         add_header X-Attempts $upstream_status always;
         add_header X-Upstream-Addr $upstream_addr always;
@@ -38,6 +37,18 @@ http {
             proxy_redirect_follow_max_redirects 0;
             proxy_pass http://127.0.0.1:8081/share;
         }
+        location = /ignore-final {
+            proxy_ignore_headers Cache-Control;
+            proxy_pass http://127.0.0.1:8081/final-private;
+        }
+        location = /credential {
+            proxy_no_cache $http_cookie;
+            proxy_pass http://127.0.0.1:8081;
+        }
+        location = /stopped {
+            proxy_redirect_follow_bypass 1;
+            proxy_pass http://127.0.0.1:8081/private;
+        }
         location = /configured-credential {
             proxy_set_header Authorization "Bearer fixture";
             proxy_pass http://127.0.0.1:8081/credential;
@@ -47,18 +58,25 @@ http {
     server {
         listen 127.0.0.1:8081;
         location = /lock { add_header Cache-Control "public, max-age=60"; return 302 http://127.0.0.1:%%PORT_8084%%/slow; }
+        location = /final-short { return 302 http://127.0.0.1:%%PORT_8082%%/one-second; }
+        location = /multi { add_header Cache-Control no-store; return 302 http://127.0.0.1:%%PORT_8081%%/cookie; }
         location = /share { add_header Cache-Control "public, max-age=120"; return 301 http://127.0.0.1:%%PORT_8082%%/final; }
         location = /short { add_header Cache-Control "public, max-age=1"; return 302 http://127.0.0.1:%%PORT_8082%%/final; }
         location = /private { add_header Cache-Control "private, max-age=3600"; return 302 http://127.0.0.1:%%PORT_8082%%/final; }
         location = /cookie { add_header Cache-Control "public, max-age=3600"; add_header Set-Cookie a=b; return 302 http://127.0.0.1:%%PORT_8082%%/final; }
-        location = /vary { add_header Cache-Control "public, max-age=3600"; add_header Vary User-Agent; return 302 http://127.0.0.1:%%PORT_8082%%/final; }
+        location = /vary { add_header Cache-Control "public, max-age=3600"; add_header Vary "*"; return 302 http://127.0.0.1:%%PORT_8082%%/final; }
         location = /credential { add_header Cache-Control "public, max-age=3600"; return 302 http://127.0.0.1:%%PORT_8082%%/final; }
         location = /final-private { add_header Cache-Control "public, max-age=3600"; return 302 http://127.0.0.1:%%PORT_8082%%/private; }
+        location = /final-cookie { return 302 http://127.0.0.1:%%PORT_8082%%/sets-cookie; }
+        location = /final-vary { return 302 http://127.0.0.1:%%PORT_8082%%/varies; }
         location = /broken { add_header Cache-Control "public, max-age=3600"; return 302 http://127.0.0.1:%%PORT_8083%%/unused; }
     }
     server {
         listen 127.0.0.1:8082;
         location = /final { add_header X-Fill $http_x_fill; add_header Cache-Control "public, max-age=3600"; return 200 "payload"; }
+        location = /sets-cookie { add_header Set-Cookie a=b; return 200 "payload"; }
+        location = /varies { add_header Vary "*"; return 200 "payload"; }
+        location = /one-second { add_header Cache-Control "public, max-age=2"; return 200 "payload"; }
         location = /private { add_header Cache-Control "no-store"; return 200 "payload"; }
     }
 }
@@ -90,19 +108,34 @@ like($bypassed, qr/^X-Cache: BYPASS/im, 'the next hop honors the original cache 
 like($bypassed, qr/^X-Fill: second/im, 'bypass fetches the final response from the origin');
 like(http_get('/short'),qr/X-Cache: MISS/i,'short freshness cold');
 like(http_get('/short'),qr/X-Cache: HIT/i,'short freshness warm');
+like(http_get('/final-short'), qr/X-Cache: MISS/i, 'prime a short-lived final response');
+like(http_get('/final-short'), qr/X-Cache: HIT/i, 'the short-lived final response was stored');
 sleep 3;
-like(http_get('/short'),qr/X-Cache: EXPIRED/i,'not cached past the intermediate TTL');
-for my $p (qw/private cookie vary final-private/) {
+like(http_get('/short'), qr/X-Cache: HIT/i, 'intermediate TTL does not shorten final freshness');
+like(http_get('/final-short'), qr/X-Cache: (?:EXPIRED|MISS)/i, 'final TTL controls freshness');
+for my $p (qw/private cookie vary multi/) {
     http_get('/'.$p); my $got=http_get('/'.$p);
-    like($got, qr/X-Cache: MISS.*payload$/is,"$p prevents storing folded response even with ignore_headers");
+    like($got, qr/X-Cache: HIT.*payload$/is,"$p intermediate headers do not prevent caching the final response");
 }
+http_get('/final-private');
+like(http_get('/final-private'), qr/X-Cache: MISS.*payload$/is, 'final no-store prevents caching');
+for my $path (qw/final-cookie final-vary/) {
+    http_get('/'.$path);
+    like(http_get('/'.$path), qr/X-Cache: MISS.*payload$/is, "$path final headers prevent storage");
+}
+http_get('/ignore-final');
+like(http_get('/ignore-final'), qr/X-Cache: HIT.*payload$/is, 'proxy_ignore_headers also applies to the final response');
+my $stopped = http_get('/stopped');
+like($stopped, qr!^HTTP/1\.[01] 302!, 'unfollowed redirect is the final response');
+like(http_get('/stopped'), qr/X-Cache: MISS/i, 'unfollowed private redirect is not stored');
+unlike(http_get('/cookie'), qr/^Set-Cookie:/mi, 'intermediate cookie is not replayed from cache');
 like(http_get('/zero-limit'), qr!^HTTP/1\.[01] 502!, 'first hop exceeds the limit');
 like(http_get('/zero-limit'), qr/X-Cache: MISS/i,
      'local error on the first hop does not populate the original cache key');
 my $q="GET /credential HTTP/1.0\r\nCookie: fixture=1\r\n\r\n";
-http($q); like(http($q),qr/X-Cache: MISS.*payload$/is,'credential-bearing request is not folded');
+http($q); like(http($q),qr/X-Cache: MISS.*payload$/is,'explicit proxy_no_cache based on the client cookie is honored');
 http_get('/configured-credential');
-like(http_get('/configured-credential'),qr/X-Cache: MISS/i,'proxy-configured credentials also prevent sharing');
+like(http_get('/configured-credential'),qr/X-Cache: HIT/i,'an origin-only Authorization header does not veto a cacheable final response');
 like(http_get('/broken'),qr!^HTTP/1\.[01] 502!,'direct connect failure');
 like(http_get('/broken'),qr/X-Cache: MISS/i,'failure is not stored under original key');
 unlike($first, qr/^Location:/mi,'intermediate Location not sent');

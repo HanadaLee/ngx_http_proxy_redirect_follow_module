@@ -85,6 +85,7 @@ my $cache_location = $cache ? <<'EOF' : '';
             proxy_cache_key "$uri:$slice_range";
             proxy_cache_valid 206 10m;
             proxy_cache_bypass $http_x_bypass;
+            proxy_no_cache $http_cookie;
             add_header X-Cache $upstream_cache_status;
             proxy_pass http://group;
         }
@@ -132,7 +133,7 @@ if ($cache) {
     is_deeply(entries($t, '/cache'), [@ranges[0, 1, 0]], 'bypassed download learns a fresh route');
     like(fetch('/cache-private', '0-14'), qr/0123456789abcde$/, 'no-store redirect still serves all ranges');
     is_deeply(entries($t, '/cache-private'), ['bytes=0-4'], 'no-store permits reuse within one download');
-    like(fetch('/cache-private', '5-9'), qr/X-Cache: MISS.*56789$/is, 'inherited no-store prevents a disk cache fill');
+    like(fetch('/cache-private', '5-9'), qr/X-Cache: HIT.*56789$/is, 'intermediate no-store does not prevent caching the final slice');
     like(fetch('/cache-secret', '0-14', "Cookie: source=one\r\n"), qr/0123456789abcde$/, 'credentialed download completes');
     unlike($t->read_file('target.log'), qr/source=one/, 'cross-origin cookie stays stripped on all ranges');
     is_deeply(entries($t, '/cache-secret'), ['bytes=0-4'], 'credentialed request follows once');

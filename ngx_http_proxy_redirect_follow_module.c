@@ -49,15 +49,9 @@ typedef struct {
     ngx_str_t                                method;
     ngx_uint_t                               cross_origin;
     ngx_uint_t                               discard_body;
-#if (NGX_HTTP_CACHE)
-    time_t                                   cache_deadline;
-#endif
 #if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
     ngx_http_proxy_redirect_follow_slice_t  *slice;
     unsigned                                 inherited:1;
-#if (NGX_HTTP_CACHE)
-    unsigned                                 no_cache:1;
-#endif
 #endif
     ngx_http_handler_pt                      create_request;
 #if (NGX_HTTP_SSL)
@@ -536,189 +530,6 @@ ngx_http_proxy_redirect_follow_request_filter(ngx_http_request_t *r,
 
     return NGX_DECLINED;
 }
-
-
-#if (NGX_HTTP_CACHE)
-
-static time_t
-ngx_http_proxy_redirect_follow_cache_valid(ngx_http_upstream_t *u)
-{
-    u_char           *p, *q, *last, *end;
-    ngx_uint_t        i, shared, seen_age, seen_date, seen_cc;
-    ngx_int_t         n, ttl;
-    time_t            age, date, now;
-    ngx_list_part_t  *part;
-    ngx_table_elt_t  *h;
-
-    static ngx_str_t  exclude[] = {
-        ngx_string("Set-Cookie"),
-        ngx_string("Vary"),
-        ngx_string("Pragma"),
-        ngx_string("CDN-Cache-Control"),
-        ngx_string("X-Accel-Expires"),
-        ngx_string("WWW-Authenticate"),
-        ngx_null_string
-    };
-
-    ttl = -1;
-    shared = 0;
-    age = 0;
-    date = 0;
-    seen_age = 0;
-    seen_date = 0;
-    seen_cc = 0;
-    now = ngx_time();
-
-    for (part = &u->headers_in.headers.part; part; part = part->next) {
-        h = part->elts;
-
-        for (i = 0; i < part->nelts; i++, h++) {
-            if (!h->hash) {
-                continue;
-            }
-
-            if (ngx_http_proxy_redirect_follow_match_header(h, exclude)) {
-                return 0;
-            }
-
-            if (ngx_http_proxy_redirect_follow_str_case_eq(&h->key, "Age")) {
-                age = ngx_atoi(h->value.data, h->value.len);
-                if (seen_age++ || age == NGX_ERROR) {
-                    return 0;
-                }
-
-                continue;
-            }
-
-            if (ngx_http_proxy_redirect_follow_str_case_eq(&h->key, "Date")) {
-                if (h->value.len) {
-                    date = ngx_parse_http_time(h->value.data, h->value.len);
-                    if (seen_date++ || date == NGX_ERROR) {
-                        return 0;
-                    }
-                }
-
-                continue;
-            }
-
-            if (!ngx_http_proxy_redirect_follow_str_case_eq(&h->key,
-                                                            "Cache-Control"))
-            {
-                continue;
-            }
-
-            seen_cc = 1;
-            p = h->value.data;
-            last = p + h->value.len;
-
-            while (p < last) {
-                q = ngx_strlchr(p, last, ',');
-                end = q ? q : last;
-
-                while (p < end && (*p == ' ' || *p == '\t')) { p++; }
-                while (p < end && (end[-1] == ' ' || end[-1] == '\t')) {
-                    end--;
-                }
-
-                if (end - p == 6
-                    && ngx_strncasecmp(p, (u_char *) "public", 6) == 0)
-                {
-                    shared = 1;
-
-                } else {
-                    if (end - p > 8
-                        && ngx_strncasecmp(p, (u_char *) "max-age=", 8) == 0)
-                    {
-                        p += 8;
-
-                    } else if (end - p > 9
-                        && ngx_strncasecmp(p, (u_char *) "s-maxage=", 9) == 0)
-                    {
-                        p += 9;
-                        shared = 1;
-
-                    } else {
-                        return 0;
-                    }
-
-                    n = ngx_atoi(p, end - p);
-                    if (n <= 0) {
-                        return 0;
-                    }
-
-                    ttl = ttl == -1 ? n : ngx_min(ttl, n);
-                }
-
-                p = q ? q + 1 : last;
-            }
-        }
-    }
-
-    if (!seen_cc) {
-        return NGX_MAX_INT_T_VALUE;
-    }
-
-    if (seen_date && date < now) {
-        age = ngx_max(age, now - date);
-    }
-
-    if (!shared || ttl <= age || ttl - age > NGX_MAX_INT_T_VALUE - now) {
-        return 0;
-    }
-
-    return now + ttl - age;
-}
-
-
-/* Apply cache restrictions from each hop to the original cache entry. */
-static void
-ngx_http_proxy_redirect_follow_cache(ngx_http_request_t *r,
-    ngx_http_upstream_t *u, ngx_http_proxy_redirect_follow_ctx_t *ctx)
-{
-    time_t                 deadline;
-    ngx_uint_t             i;
-    ngx_str_t             *credentials;
-    ngx_list_part_t       *part;
-    ngx_table_elt_t       *h;
-    ngx_http_proxy_ctx_t  *pctx;
-
-    if (!u->cacheable) {
-        return;
-    }
-
-    if (r->headers_in.authorization || r->headers_in.cookie) {
-        u->cacheable = 0;
-        return;
-    }
-
-    pctx = ngx_http_get_module_ctx(r, ngx_http_proxy_module);
-    credentials = ngx_http_proxy_redirect_follow_credentials;
-
-    for (part = &pctx->headers_in.part; part; part = part->next) {
-        h = part->elts;
-
-        for (i = 0; i < part->nelts; i++, h++) {
-            if (h->hash
-                && ngx_http_proxy_redirect_follow_match_header(h, credentials))
-            {
-                u->cacheable = 0;
-                return;
-            }
-        }
-    }
-
-    deadline = ngx_http_proxy_redirect_follow_cache_valid(u);
-    if (deadline == 0) {
-        u->cacheable = 0;
-
-    } else if (deadline != NGX_MAX_INT_T_VALUE
-               && (!ctx->cache_deadline || deadline < ctx->cache_deadline))
-    {
-        ctx->cache_deadline = deadline;
-    }
-}
-
-#endif
 
 
 static ngx_int_t
@@ -1428,10 +1239,6 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
         upstream = ucf;
     }
 
-#if (NGX_HTTP_CACHE)
-    ngx_http_proxy_redirect_follow_cache(r, u, ctx);
-#endif
-
     rc = ngx_http_proxy_create_next(r);
     if (rc != NGX_OK) {
         if (u->cleanup != NULL) {
@@ -1445,9 +1252,6 @@ ngx_http_proxy_redirect_follow_response(ngx_http_request_t *r)
     u = r->upstream;
 #if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
     ctx->inherited = 0;
-#if (NGX_HTTP_CACHE)
-    ctx->no_cache = !u->cacheable;
-#endif
 #endif
     pctx = ngx_http_get_module_ctx(r, ngx_http_proxy_module);
     u->resolved = ur;
@@ -1643,12 +1447,6 @@ ngx_http_proxy_redirect_follow_create_slice(ngx_http_request_t *r)
 #if (NGX_HTTP_SSL)
     ctx->base_conf = u->conf;
 #endif
-#if (NGX_HTTP_CACHE)
-    ctx->cache_deadline = source->cache_deadline;
-    if (source->no_cache) {
-        u->cacheable = 0;
-    }
-#endif
 
     u->continuation = 1;
     u->conf = slice->conf;
@@ -1727,12 +1525,11 @@ static ngx_int_t
 ngx_http_proxy_redirect_follow_header_filter(ngx_http_request_t *r,
     ngx_http_proxy_filter_ctx_t *f)
 {
-    ngx_uint_t                             status;
-    ngx_http_upstream_t                   *u;
-    ngx_http_proxy_ctx_t                  *pctx;
-#if (NGX_HTTP_CACHE)
-    ngx_http_proxy_redirect_follow_ctx_t  *ctx;
+    ngx_uint_t             status;
+    ngx_http_upstream_t   *u;
+    ngx_http_proxy_ctx_t  *pctx;
 
+#if (NGX_HTTP_CACHE)
     if (r->cached) {
         return NGX_DECLINED;
     }
@@ -1750,15 +1547,6 @@ ngx_http_proxy_redirect_follow_header_filter(ngx_http_request_t *r,
         return NGX_DECLINED;
     }
 
-#if (NGX_HTTP_CACHE)
-    if (u->continuation) {
-        ctx = ngx_http_get_module_ctx(r, ngx_http_proxy_redirect_follow_module);
-        if (ctx) {
-            ngx_http_proxy_redirect_follow_cache(r, u, ctx);
-        }
-    }
-#endif
-
 #if (NGX_HTTP_PROXY_REDIRECT_FOLLOW_SLICE)
     if (status == NGX_HTTP_PARTIAL_CONTENT && u->continuation
         && ngx_http_proxy_redirect_follow_save_slice(r, u) != NGX_OK)
@@ -1772,47 +1560,6 @@ ngx_http_proxy_redirect_follow_header_filter(ngx_http_request_t *r,
 
 
 #if (NGX_HTTP_CACHE)
-
-static ngx_http_output_header_filter_pt  ngx_http_proxy_redirect_follow_next;
-
-
-static ngx_int_t
-ngx_http_proxy_redirect_follow_cache_header(ngx_http_request_t *r)
-{
-    time_t                                 valid, now;
-    ngx_http_upstream_t                   *u;
-    ngx_http_proxy_redirect_follow_ctx_t  *ctx;
-
-    u = r->upstream;
-    ctx = ngx_http_get_module_ctx(r, ngx_http_proxy_redirect_follow_module);
-
-    if (ctx && ctx->cache_deadline && r->cache && u && u->cacheable) {
-        now = ngx_time();
-        valid = r->cache->valid_sec;
-
-        if (ctx->cache_deadline <= now) {
-            u->cacheable = 0;
-
-        } else if (valid) {
-            r->cache->valid_sec = ngx_min(valid, ctx->cache_deadline);
-
-        } else {
-#if (NGX_EXT)
-            valid = ngx_http_file_cache_valid(r, u->conf->cache_valid,
-                                              u->headers_in.status_n);
-#else
-            valid = ngx_http_file_cache_valid(u->conf->cache_valid,
-                                              u->headers_in.status_n);
-#endif
-            if (valid) {
-                r->cache->valid_sec = ngx_min(now + valid, ctx->cache_deadline);
-            }
-        }
-    }
-
-    return ngx_http_proxy_redirect_follow_next(r);
-}
-
 
 static ngx_int_t
 ngx_http_proxy_redirect_follow_finalize(ngx_http_request_t *r,
@@ -2105,9 +1852,6 @@ ngx_http_proxy_redirect_follow_init(ngx_conf_t *cf)
     }
 
     *h = ngx_http_proxy_redirect_follow_finalize;
-
-    ngx_http_proxy_redirect_follow_next = ngx_http_top_header_filter;
-    ngx_http_top_header_filter = ngx_http_proxy_redirect_follow_cache_header;
 #endif
 
     return NGX_OK;
